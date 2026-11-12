@@ -1,0 +1,14 @@
+# R / RStudio temporary and session files
+.Rproj.user/
+.Rhistory
+.RData
+.RDataTmp
+.Ruserdata
+*.Rproj
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+
+# Local stage-by-stage export folder
+commit_stages/
