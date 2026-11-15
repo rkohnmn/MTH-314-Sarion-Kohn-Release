@@ -1,4 +1,4 @@
-# Automated Bifurcation Diagrams for 1D Autonomous ODEs in R (Stage 02a)
+# Automated Bifurcation Diagrams for 1D Autonomous ODEs in R (Stage 02b)
 
 **Authors:** Robert Thomas Kohn (`@rkohnmn`) and Melina Sarion  
 **Course:** MTH 314 — Applied Math and Modeling (Dr. D'Ovidio)  
@@ -6,21 +6,26 @@
 
 ---
 
-## Stage 02a Objective & Mathematical Method
+## Stage 02b Summary: Equilibrium Solver Methodology & Examples
 
-This stage replaces the harvesting-only script with general equilibrium finding for smooth R `expression()` inputs written in state `u` and parameter `h`:
+`bifurcation_diagram_mth314.R` computes $\frac{\partial f}{\partial u}$ symbolically via `D(f_body, "u")`, estimates typical equation scale `f_scale` via `estimate_scale()`, subdivides `u_grid` at stationary points ($\frac{\partial f}{\partial u} = 0$), prioritizes strict sign-change brackets with `uniroot()` (rejecting poles using midpoint residual decay), and resolves contiguous roundoff-zero runs inside `zero_tol = 1e-14 * f_scale`.
 
-1. **Symbolic Differentiation (`D()`):** Computes $\frac{\partial f}{\partial u}$ automatically from `f_expr[[1]]`.
-2. **Equation Scaling (`estimate_scale()`):** Uses the 75th percentile magnitude of sample $(u, h)$ evaluations so isolated singularities do not distort zero tolerances.
-3. **Derivative-Assisted Root Finding (`find_equilibria()`):**
-   - Locates sign changes of $\frac{\partial f}{\partial u}$ and solves them with `uniroot()` to subdivide `u_grid` near tangent or closely spaced equilibria.
-   - Partitions $f(u, h)$ into nonzero signs ($-1, +1$) and roundoff-zero nodes within `zero_tol = 1e-14 * f_scale`.
-   - Resolves strict sign-change brackets first with `solve_bracket()` (filtering vertical poles where `|f(root)| > 1e-4 * max(|f_a|, |f_b|)`), then resolves contiguous roundoff-zero runs.
+### Available Functions
 
-## Examples Included at Stage 02a
+- `eval_ode(expr_body, u, h)` — Evaluates $f(u, h)$ or $\frac{\partial f}{\partial u}$ across state vector `u` at parameter `h`.
+- `solve_bracket(...)` — Refines bracket $[a, b]$ via `uniroot()` with optional midpoint residual filtering.
+- `estimate_scale(...)` — Computes 75th-percentile magnitude scale across sampled $(u, h)$ values.
+- `find_equilibria(...)` — Finds all isolated equilibria $f(u^*, h) = 0$ on `u_grid` at fixed $h$.
+- `summarize_equilibria(...)` — Prints the symbolic derivative, equilibrium roots $u^*$, and derivative values $f'(u^*)$ for a parameter slice.
 
-- **Cubic Hysteresis ($\frac{du}{dt} = u - u^3 + h$, $h = 0$):** Recovers $u^* \in \{-1, 0, 1\}$ with $f_u \in \{-2, 1, -2\}$.
-- **Logistic Harvesting ($\frac{du}{dt} = u(1 - u) - h$, Logan Ex. 1.24):** Recovers $2$ roots at $h = 0.10$, the repeated fold root $u^* = 0.5$ at $h = 0.25$, and $0$ roots for $h = 0.35$.
+### Representative Mathematical Results
+
+| Equation $f(u, h)$ | Parameter $h$ | Analytical Equilibria $u^*$ | Stage 02 Numerical Output |
+| :--- | :--- | :--- | :--- |
+| $u - u^3 + h$ | $0$ | $-1, 0, 1$ ($f_u = -2, 1, -2$) | `-1, 0, 1` (`df/du = -2, 1, -2`) |
+| $u(1 - u) - h$ | $0.10$ | $\frac{1 \pm \sqrt{0.6}}{2} \approx 0.112702, 0.887298$ | `0.112702, 0.887298` |
+| $u(1 - u) - h$ | $0.25$ | $0.5$ (repeated saddle-node fold) | `0.5` (`df/du = 0`) |
+| $u(1 - u) - h$ | $0.35$ | None (harvesting exceeds capacity) | `none` |
 
 ## Required Packages & Usage
 
@@ -30,10 +35,12 @@ Base R only (`stats`). Run:
 Rscript bifurcation_diagram_mth314.R
 ```
 
-## Numerical Limitations at Stage 02a
+Or source the script in R and call `find_equilibria(f_body, df_body, u_grid, h_val, f_scale)`.
 
-- Evaluates equilibria only at individual parameter slices rather than across full branch curves.
-- Equilibria or tangent features finer than `u_grid` without a sign change in $\partial f/\partial u$, or nonzero local minima within the empirical tolerance `zero_tol = 1e-14 * f_scale`, are limited by grid and tolerance resolution.
-- No continuous branch tracking, nonhyperbolic stability classification, bifurcation point optimization, or diagram plotting yet.
+## Numerical Limitations at Stage 02b
 
-*History Note:* Retrospectively reconstructed Stage 02a snapshot mapped from original commit `ccbb6d6c` (`2026-11-14`).
+- Features narrower than `u_grid` spacing without an intervening sign change of $\frac{\partial f}{\partial u}$ require finer `n_u`.
+- The chosen tolerance `zero_tol = 1e-14 * f_scale` and endpoint residual filter heuristic assume standard smooth expressions in `u` and `h`.
+- Branch tracking across $h$, nonhyperbolic stability classification, automated bifurcation refinement, and graphical output follow in later stages.
+
+*History Note:* Retrospectively reconstructed Stage 02b documentation snapshot mapped from original commit `3412e4eb` (`2026-11-14`).
