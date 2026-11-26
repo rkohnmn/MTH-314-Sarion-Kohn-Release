@@ -7,11 +7,18 @@
 # Input:     R expression() using standardized names u (state) and h (parameter).
 # ==============================================================================
 
-# === 1. DEFAULT SETTINGS ======================================================
+# === 1. PACKAGES & DEFAULT SETTINGS ===========================================
 
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(ggplot2)
+})
+
+# Default grid resolution and Brent root tolerance for uniroot()
 default_n_h <- 400
 default_n_u <- 600
 default_root_tol <- 1e-12
+
 
 # === 2. MATHEMATICAL HELPER FUNCTIONS =========================================
 
@@ -243,13 +250,13 @@ track_branches <- function(eq_df, max_u_jump) {
   eq_df
 }
 
-# === 3. MAIN SOLVER & BASE-R BIFURCATION DIAGRAM FUNCTION =====================
+# === 3. MAIN SOLVER & GGPLOT2 BIFURCATION DIAGRAM FUNCTION ====================
 
 bifurcation_diagram <- function(f_expr, h_range, u_range,
                                 n_h = default_n_h, n_u = default_n_u,
                                 domain_min = -Inf, domain_max = Inf,
                                 title = NULL, subtitle = NULL,
-                                legend_pos = "topleft", png_file = NULL) {
+                                legend_pos = "topleft") {
   if (!is.expression(f_expr)) stop("f_expr must be an R expression() written in u and h.")
 
   # 1-2. ODE expression and symbolic derivative df/du
@@ -281,89 +288,101 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
       )
     }
   }
-  non_null <- row_list[!vapply(row_list, is.null, logical(1))]
-  equilibria_df <- if (length(non_null) > 0) do.call(rbind, non_null) else data.frame()
+  equilibria_df <- bind_rows(row_list)
 
-  # 6. Track continuous branches
+  # 6. Track continuous branches with dplyr
   if (nrow(equilibria_df) > 0) {
     max_u_jump <- 2.5 * diff(search_bounds) / sqrt(n_h)
-    equilibria_df <- track_branches(equilibria_df, max_u_jump)
-    equilibria_df <- equilibria_df[order(equilibria_df$branch_id, equilibria_df$h), ]
-    equilibria_df$stability <- factor(equilibria_df$stability,
-                                      levels = c("Stable", "Unstable", "Inconclusive"))
+    equilibria_df <- track_branches(equilibria_df, max_u_jump) %>%
+      arrange(branch_id, h) %>%
+      mutate(stability = factor(stability, levels = c("Stable", "Unstable", "Inconclusive")))
   } else {
     warning("No equilibria f(u*, h) = 0 were found in the specified domain.")
   }
 
+  # 7. Build layered ggplot2 branch diagram
   if (is.null(title)) {
     title <- paste0("Bifurcation Diagram: du/dt = ", paste(trimws(deparse(f_body)), collapse = " "))
   }
+  p_diagram <- ggplot() +
+    geom_hline(yintercept = 0, color = "gray75", linetype = "dotted") +
+    geom_vline(xintercept = 0, color = "gray75", linetype = "dotted")
 
-  # 7. Base R plotting helper (transitions to ggplot2 in Stage 03b)
-  draw_base <- function() {
-    plot(NA, NA, xlim = h_range, ylim = u_range,
-         xlab = "Parameter (h)", ylab = "Equilibrium State (u*)", main = title)
-    if (!is.null(subtitle)) mtext(subtitle, side = 3, line = 0.3, cex = 0.85, col = "gray30")
-    grid(col = "gray88", lty = 3)
-    abline(h = 0, v = 0, col = "gray75", lty = 3)
-
-    stab_cols <- c("Stable" = "#1B4F72", "Unstable" = "#B03A2E", "Inconclusive" = "#7D6608")
-    stab_ltys <- c("Stable" = 1, "Unstable" = 2, "Inconclusive" = 3)
-    stab_labels <- c("Stable" = "Stable (solid)",
-                     "Unstable" = "Unstable (dashed)",
-                     "Inconclusive" = "Inconclusive (dotted)")
-
-    if (nrow(equilibria_df) > 0) {
-      for (b_id in unique(equilibria_df$branch_id)) {
-        sub_df <- equilibria_df[equilibria_df$branch_id == b_id, ]
-        st <- as.character(sub_df$stability[1])
-        if (nrow(sub_df) >= 2) {
-          lines(sub_df$h, sub_df$u_star, col = stab_cols[[st]], lty = stab_ltys[[st]], lwd = 2.4)
-        } else {
-          points(sub_df$h, sub_df$u_star, col = stab_cols[[st]], pch = 16, cex = 0.8)
-        }
-      }
-      present_stab <- intersect(names(stab_cols), as.character(unique(equilibria_df$stability)))
-      if (length(present_stab) > 0) {
-        legend(legend_pos, legend = unname(stab_labels[present_stab]),
-               col = unname(stab_cols[present_stab]), lty = unname(stab_ltys[present_stab]),
-               lwd = 2.4, bg = "white", cex = 0.85)
-      }
+  if (nrow(equilibria_df) > 0) {
+    branch_counts <- count(equilibria_df, branch_id, name = "n_pts")
+    plot_df <- left_join(equilibria_df, branch_counts, by = "branch_id")
+    line_df <- filter(plot_df, n_pts >= 2)
+    point_df <- filter(plot_df, n_pts == 1)
+    if (nrow(line_df) > 0) {
+      p_diagram <- p_diagram +
+        geom_line(data = line_df, aes(x = h, y = u_star, group = branch_id,
+                                      color = stability, linetype = stability), linewidth = 1.1)
+    }
+    if (nrow(point_df) > 0) {
+      p_diagram <- p_diagram +
+        geom_point(data = point_df, aes(x = h, y = u_star, color = stability), size = 1.4)
     }
   }
 
-  if (!is.null(png_file)) {
-    png(filename = png_file, width = 1650, height = 1232, res = 220, bg = "white")
-    draw_base()
-    dev.off()
+  stab_colors <- c("Stable" = "#1B4F72", "Unstable" = "#B03A2E", "Inconclusive" = "#7D6608")
+  stab_lines <- c("Stable" = "solid", "Unstable" = "dashed", "Inconclusive" = "dotted")
+  stab_labels <- c("Stable" = "Stable (solid)",
+                   "Unstable" = "Unstable (dashed)",
+                   "Inconclusive" = "Inconclusive (dotted)")
+  present_stab <- if (nrow(equilibria_df) > 0) {
+    intersect(names(stab_colors), as.character(unique(equilibria_df$stability)))
+  } else {
+    character(0)
   }
-  if (interactive()) draw_base()
 
-  invisible(list(equilibria = equilibria_df, deriv_text = deriv_text))
+  if (length(present_stab) > 0) {
+    p_diagram <- p_diagram +
+      scale_color_manual(name = NULL, values = stab_colors, breaks = present_stab,
+                         labels = stab_labels[present_stab]) +
+      scale_linetype_manual(name = NULL, values = stab_lines, breaks = present_stab,
+                            labels = stab_labels[present_stab])
+  }
+
+  leg_coords <- if (legend_pos == "topright") c(0.98, 0.98) else c(0.02, 0.98)
+  leg_just <- if (legend_pos == "topright") c(1, 1) else c(0, 1)
+
+  p_diagram <- p_diagram +
+    coord_cartesian(xlim = h_range, ylim = u_range) +
+    labs(title = title, subtitle = subtitle, x = "Parameter (h)", y = "Equilibrium State (u*)") +
+    theme_minimal(base_size = 11) +
+    theme(
+      plot.title = element_text(face = "bold", size = 10.5),
+      plot.subtitle = element_text(size = 8.5, color = "gray30"),
+      panel.grid.minor = element_blank(),
+      legend.background = element_rect(fill = "white", color = "gray70", linewidth = 0.4),
+      legend.margin = margin(2, 5, 2, 5),
+      legend.box.spacing = unit(2, "pt"),
+      legend.key.height = unit(0.35, "cm"),
+      legend.text = element_text(size = 7.5),
+      legend.position = "inside",
+      legend.position.inside = leg_coords,
+      legend.justification = leg_just
+    )
+
+  if (interactive()) print(p_diagram)
+  invisible(list(equilibria = equilibria_df, plot = p_diagram, deriv_text = deriv_text))
 }
 
 
-# === 4. CUBIC HYSTERESIS & STABILITY EXAMPLES (BASE R) ========================
+# === 4. CUBIC HYSTERESIS & STABILITY EXAMPLES (GGPLOT2) =======================
 
 res_cubic <- bifurcation_diagram(
   expression(u - u^3 + h), c(-0.80, 0.80), c(-1.45, 1.45),
-  title = "Stage 03a (Base R): Cubic Hysteresis (du/dt = u - u^3 + h)",
-  subtitle = "Outer branches stable (solid); middle branch unstable (dashed)",
-  png_file = "fig_stage03_cubic_branches.png"
+  title = "Stage 03b (ggplot2): Cubic Hysteresis (du/dt = u - u^3 + h)",
+  subtitle = "Outer branches stable (solid); middle branch unstable (dashed)"
 )
-cat("--- Stage 03a: Base-R Branch Tracking & Stability ---\n")
+ggsave("fig_stage03_cubic_branches.png", res_cubic$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
+
+cat("--- Stage 03b: dplyr + ggplot2 Branch Plotting ---\n")
 cat("Cubic df/du =", res_cubic$deriv_text, "\n")
 cat("Cubic equilibria rows:", nrow(res_cubic$equilibria),
     "| Tracked branches:", length(unique(res_cubic$equilibria$branch_id)), "\n")
 
-# Nonhyperbolic and physical-domain stability examples (Logan Sec. 1.3.2):
-# 1. Pitchfork origin (0, 0) of du/dt = h*u - u^3 has df/du = 0 but is stabilized by -u^3.
 f_pf <- expression(h * u - u^3)[[1]]
 df_pf <- D(f_pf, "u")
 cat("Pitchfork (0, 0) stability:", classify_stability(f_pf, df_pf, 0, 0, 2.3, deriv_tol = 1e-6)$stability, "\n")
-
-# 2. Competition decay du/dt = -u^2 is half-stable on R (Unstable) yet Stable on u >= 0.
-f_dec <- expression(-u^2 + 0 * h)[[1]]
-df_dec <- D(f_dec, "u")
-cat("Decay du/dt = -u^2 at u* = 0 on R:", classify_stability(f_dec, df_dec, 0, 0, 1, deriv_tol = 1e-6)$stability,
-    "| with domain_min = 0:", classify_stability(f_dec, df_dec, 0, 0, 1, domain_min = 0, deriv_tol = 1e-6)$stability, "\n")
