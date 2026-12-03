@@ -1,21 +1,32 @@
-# Automated Bifurcation Diagrams for 1D Autonomous ODEs in R (Stage 03b)
+# Automated Bifurcation Diagrams for 1D Autonomous ODEs in R (Stage 04)
 
 **Authors:** Robert Thomas Kohn (`@rkohnmn`) and Melina Sarion  
 **Course:** MTH 314 — Applied Math and Modeling (Dr. D'Ovidio)  
-**Textbook Reference:** J. David Logan (2013), *Applied Mathematics* (4th ed., Section 1.3.2, pp. 77–94, Def. 1.19)
+**Textbook Reference:** J. David Logan (2013), *Applied Mathematics* (4th ed., Section 1.3.2, pp. 77–94)
 
 ---
 
-## Stage 03b Objective: `dplyr` + `ggplot2` Visualization Upgrade
+## Stage 04 Objective: Bifurcation Detection & Phase-Line Velocity Arrows
 
-Preserving the symbolic derivative solver, nonlinear phase-line stability classification (`"Inconclusive"` preserved), physical domain separation (`domain_min`, `domain_max`), and closest-pair `track_branches()` algorithm from Stage 03a, this stage transitions data wrangling and plotting to `dplyr` and `ggplot2`:
+### Mathematical Condition & Numerical Refinement
 
-- **`dplyr` Branch Wrangling:** Combines slice tables with `bind_rows()`, sorts curves with `arrange()`, defines explicit 3-level stability factors (`c("Stable", "Unstable", "Inconclusive")`), and separates continuous lines from isolated points via `count()` and `filter()`.
-- **Layered `ggplot2` Rendering:** Plots solid (`#1B4F72`), dashed (`#B03A2E`), and dotted (`#7D6608`) branches with `geom_line()`, `theme_minimal()`, and an inside corner legend, returning the `ggplot` object cleanly in `bifurcation_diagram()`.
+Mathematically, a nonhyperbolic bifurcation point $(h^*, u^*)$ satisfies:
+
+$$f(u^*, h^*) = 0 \qquad \text{and} \qquad \frac{\partial f}{\partial u}(u^*, h^*) = 0$$
+
+accompanied by a genuine local qualitative change across $h^*$ (branch creation/annihilation or stability exchange). `locate_bifurcations()` implements three steps:
+
+1. **Nelder–Mead Optimization (`optim()`):** Seeds from equilibrium-count jumps, branch minima of $|f_u|$, and branch $f_u$ sign changes to minimize dimensionless $G(u, h) = (f / f_{\text{scale}})^2 + (f_u / f_{u,\text{scale}})^2$.
+2. **Residual & Physical Wall Checks (`snap_physical_wall()`):** Verifies $|f| \le 10^{-5} f_{\text{scale}}$ and $|f_u| \le 10^{-5} f_{u,\text{scale}}$, enforces physical domain limits (`domain_min`, `domain_max`) while recovering genuine boundary bifurcations verified directly on the wall, and deduplicates candidates within normalized distance `0.002`.
+3. **Local Structural Confirmation (`probe_window()`):** Compares local equilibrium count and stability slightly below and above each candidate $h^*$ without crossing neighboring candidates, plotting confirmed points as `Bifurcation Point`.
+
+### Phase-Line Flow Arrows
+
+Across seven parameter slices, open intervals between consecutive equilibria (`gap >= 0.08 * u_span`) display vertical directional arrows representing $\operatorname{sign}(f(u, h))$ ($\uparrow$ for $du/dt > 0$, $\downarrow$ for $du/dt < 0$).
 
 ## Exported Stage Figure
 
-- [`fig_stage03_cubic_branches.png`](fig_stage03_cubic_branches.png) — Cubic hysteresis (`du/dt = u - u^3 + h`) rendered with `ggplot2`.
+- [`fig_stage04_cubic_bifurcations.png`](fig_stage04_cubic_bifurcations.png) — Cubic hysteresis (`du/dt = u - u^3 + h`) with confirmed folds `(-0.38, 0.58)` and `(0.38, -0.58)` and corridor phase-line arrows. Also computes the boundary transcritical example $hu - u^2$ under biological constraint `domain_min = 0` at $(0, 0)$.
 
 ## Required Packages & Usage
 
@@ -25,9 +36,10 @@ Requires `dplyr` and `ggplot2` (alongside Base R `stats`). Run:
 Rscript bifurcation_diagram_mth314.R
 ```
 
-## Numerical Limitations at Stage 03b
+## Numerical Limitations at Stage 04
 
-- Does not yet automate bifurcation coordinate refinement (`locate_bifurcations()` with `optim()`) or overlay phase-line velocity arrows.
-- Shares the finite-grid resolution and non-continuation branch matching limits of Stage 03a.
+- Demonstrates single-model visualization on Cubic Hysteresis plus the biological boundary example prior to the multi-model Logan Section 1.3.2 comparison panel in Stage 05.
+- Features narrower than `u_grid` / `h_grid` spacing or steep curves exceeding `max_u_jump` require higher `n_u` / `n_h`.
+- Unseeded bifurcations or degenerate flat manifolds ($G \sim \Delta u^6$) rely on local Nelder–Mead seeding and finite confirmation probes.
 
-*History Note:* Retrospectively reconstructed Stage 03b snapshot mapped from original commits `71f33aff`, `cd77238b`, and `5a1e632b` (`2026-11-26` / `2026-12-07`).
+*History Note:* Retrospectively reconstructed Stage 04 snapshot mapped from original commits `0261e7ff`, `23b08453`, and `20591508` (`2026-12-02` / `2026-12-07`).

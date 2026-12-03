@@ -250,7 +250,162 @@ track_branches <- function(eq_df, max_u_jump) {
   eq_df
 }
 
-# === 3. MAIN SOLVER & GGPLOT2 BIFURCATION DIAGRAM FUNCTION ====================
+
+# --- 2.5 Locate & Confirm Bifurcation Points (f = 0 and df/du = 0) ------------
+
+# Minimize dimensionless G(u, h) = (f / f_scale)^2 + (df / df_scale)^2 with Nelder-Mead
+# from count-jump steps, branch extrema of |df/du|, and branch df/du sign changes.
+# Verify both residuals inside the domain (rejecting exterior folds unless G = 0 holds
+# directly on an explicit physical domain boundary) and confirm a local change across h*.
+locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
+                                plot_u_span, f_scale, df_scale, deriv_tol,
+                                domain_min = -Inf, domain_max = Inf) {
+  empty_df <- data.frame(h_bif = numeric(0), u_bif = numeric(0),
+                         f_val = numeric(0), df_val = numeric(0))
+
+  counts <- as.numeric(table(factor(eq_df$h_step, levels = seq_len(max(eq_df$h_step)))))
+  jumps <- which(abs(diff(counts)) > 0)
+  seed_idx <- which(eq_df$h_step %in% unique(c(jumps, jumps + 1)))
+
+  for (b_id in unique(eq_df$branch_id)) {
+    b_rows <- which(eq_df$branch_id == b_id)
+    b_rows <- b_rows[order(eq_df$h_step[b_rows])]
+    seed_idx <- c(seed_idx, b_rows[which.min(abs(eq_df$df_du[b_rows]))])
+    for (m in seq_len(length(b_rows) - 1)) {
+      if (eq_df$df_du[b_rows[m]] * eq_df$df_du[b_rows[m + 1]] <= 0) {
+        seed_idx <- c(seed_idx, b_rows[m], b_rows[m + 1])
+      }
+    }
+  }
+  seed_idx <- unique(seed_idx)
+  if (length(seed_idx) == 0) return(empty_df)
+
+  obj_fn <- function(p) {
+    f_v <- eval_ode(f_body, p[1], p[2]) / f_scale
+    df_v <- eval_ode(df_body, p[1], p[2]) / df_scale
+    if (!is.finite(f_v) || !is.finite(df_v)) return(1e30)
+    f_v^2 + df_v^2
+  }
+
+  h_span <- diff(h_range)
+  search_u_span <- diff(search_bounds)
+
+  # Only rescue a candidate slightly outside a finite physical wall (domain_min / domain_max)
+  # if {f = 0, df/du = 0} actually holds directly on that physical wall.
+  snap_physical_wall <- function(u_wall, u_hit, h_hit, opt_val) {
+    if (abs(u_hit - u_wall) > 1e-4 * search_u_span) return(NULL)
+    bnd <- optimize(function(ht) obj_fn(c(u_wall, ht)),
+                    interval = c(h_hit - 0.01 * h_span, h_hit + 0.01 * h_span),
+                    tol = 1e-12)
+    f_b <- eval_ode(f_body, u_wall, bnd$minimum)
+    df_b <- eval_ode(df_body, u_wall, bnd$minimum)
+    if (is.finite(f_b) && is.finite(df_b) &&
+        abs(f_b) <= 1e-8 * f_scale && abs(df_b) <= 1e-8 * df_scale &&
+        bnd$objective <= 10 * opt_val + 1e-20) {
+      list(h_bif = bnd$minimum, u_bif = u_wall, f_val = f_b, df_val = df_b, obj = bnd$objective)
+    } else {
+      NULL
+    }
+  }
+
+  best_hits <- list()
+
+  for (idx in seed_idx) {
+    opt <- tryCatch(
+      optim(c(eq_df$u_star[idx], eq_df$h[idx]), obj_fn, method = "Nelder-Mead",
+            control = list(reltol = 1e-14, maxit = 1000)),
+      error = function(e) NULL
+    )
+    if (is.null(opt)) next
+
+    u_hit <- opt$par[1]
+    h_hit <- opt$par[2]
+    f_hit <- eval_ode(f_body, u_hit, h_hit)
+    df_hit <- eval_ode(df_body, u_hit, h_hit)
+
+    in_h <- h_hit >= h_range[1] - 1e-4 * h_span && h_hit <= h_range[2] + 1e-4 * h_span
+    valid_res <- is.finite(f_hit) && is.finite(df_hit) &&
+                 abs(f_hit) <= 1e-5 * f_scale && abs(df_hit) <= 1e-5 * df_scale
+    if (!in_h || !valid_res) next
+
+    cand <- list(h_bif = h_hit, u_bif = u_hit, f_val = f_hit, df_val = df_hit, obj = opt$value)
+
+    if (is.finite(domain_min) && u_hit < domain_min) {
+      cand <- snap_physical_wall(domain_min, u_hit, h_hit, opt$value)
+    } else if (u_hit < search_bounds[1] - 1e-4 * search_u_span) {
+      cand <- NULL
+    }
+    if (!is.null(cand)) {
+      if (is.finite(domain_max) && cand$u_bif > domain_max) {
+        cand <- snap_physical_wall(domain_max, cand$u_bif, cand$h_bif, cand$obj)
+      } else if (cand$u_bif > search_bounds[2] + 1e-4 * search_u_span) {
+        cand <- NULL
+      }
+    }
+    if (is.null(cand)) next
+
+    matched <- 0
+    for (b in seq_along(best_hits)) {
+      d <- sqrt(((cand$h_bif - best_hits[[b]]$h_bif) / h_span)^2 +
+                ((cand$u_bif - best_hits[[b]]$u_bif) / search_u_span)^2)
+      if (d < 0.002) {
+        matched <- b
+        break
+      }
+    }
+    if (matched == 0) {
+      best_hits[[length(best_hits) + 1]] <- cand
+    } else if (cand$obj < best_hits[[matched]]$obj) {
+      best_hits[[matched]] <- cand
+    }
+  }
+  if (length(best_hits) == 0) return(empty_df)
+
+  probe_window <- function(u_win, h_probe) {
+    r <- find_equilibria(f_body, df_body, u_win, h_probe, f_scale)
+    s <- if (length(r) > 0) {
+      classify_stability(f_body, df_body, r, h_probe, plot_u_span, domain_min, domain_max, deriv_tol)$stability
+    } else {
+      character(0)
+    }
+    list(r = r, s = s)
+  }
+
+  # Confirm local change without stepping across any neighboring candidate
+  all_h <- unlist(lapply(best_hits, function(x) x$h_bif))
+  du_chk <- 0.06 * search_u_span
+  confirmed <- list()
+
+  for (b in seq_along(best_hits)) {
+    pt <- best_hits[[b]]
+    other_dh <- abs(all_h[-b] - pt$h_bif)
+    distinct_dh <- other_dh[other_dh > 1e-5 * h_span]
+    dh_chk <- if (length(distinct_dh) > 0) min(0.0025 * h_span, 0.4 * min(distinct_dh)) else 0.0025 * h_span
+
+    u_win <- seq(max(search_bounds[1], pt$u_bif - du_chk),
+                 min(search_bounds[2], pt$u_bif + du_chk), length.out = 120)
+    left <- probe_window(u_win, pt$h_bif - dh_chk)
+    right <- probe_window(u_win, pt$h_bif + dh_chk)
+
+    changed <- length(left$r) != length(right$r) || !identical(left$s, right$s)
+    swapped <- length(left$r) > 0 && length(right$r) > 0 &&
+      left$s[which.min(abs(left$r - pt$u_bif))] != right$s[which.min(abs(right$r - pt$u_bif))]
+    if (changed || swapped) {
+      confirmed[[length(confirmed) + 1]] <- data.frame(
+        h_bif = pt$h_bif, u_bif = pt$u_bif, f_val = pt$f_val, df_val = pt$df_val
+      )
+    }
+  }
+
+  if (length(confirmed) == 0) return(empty_df)
+  bif_df <- bind_rows(confirmed)
+  bif_df <- bif_df[order(bif_df$h_bif, bif_df$u_bif), ]
+  rownames(bif_df) <- NULL
+  bif_df
+}
+
+
+# === 3. MAIN SOLVER & BIFURCATION DIAGRAM FUNCTION ============================
 
 bifurcation_diagram <- function(f_expr, h_range, u_range,
                                 n_h = default_n_h, n_u = default_n_u,
@@ -290,23 +445,62 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
   }
   equilibria_df <- bind_rows(row_list)
 
-  # 6. Track continuous branches with dplyr
+  # 6-7. Track continuous branches and locate confirmed bifurcation points
+  bif_points_df <- data.frame(h_bif = numeric(0), u_bif = numeric(0),
+                              f_val = numeric(0), df_val = numeric(0))
   if (nrow(equilibria_df) > 0) {
     max_u_jump <- 2.5 * diff(search_bounds) / sqrt(n_h)
     equilibria_df <- track_branches(equilibria_df, max_u_jump) %>%
       arrange(branch_id, h) %>%
       mutate(stability = factor(stability, levels = c("Stable", "Unstable", "Inconclusive")))
+    bif_points_df <- locate_bifurcations(
+      equilibria_df, f_body, df_body, h_range, search_bounds,
+      u_span, f_scale, df_scale, deriv_tol, domain_min, domain_max
+    )
   } else {
     warning("No equilibria f(u*, h) = 0 were found in the specified domain.")
   }
 
-  # 7. Build layered ggplot2 branch diagram
+  # 8. Place vertical phase-line flow arrows inside open intervals between equilibria
+  h_slices <- seq(h_range[1] + 0.08 * diff(h_range),
+                  h_range[2] - 0.08 * diff(h_range), length.out = 7)
+  arrow_len <- 0.045 * u_span
+  arrow_rows <- list()
+  for (h_s in h_slices) {
+    corridors <- c(search_bounds[1], find_equilibria(f_body, df_body, u_grid, h_s, f_scale), search_bounds[2])
+    for (m in seq_len(length(corridors) - 1)) {
+      gap <- corridors[m + 1] - corridors[m]
+      if (gap >= 0.08 * u_span) {
+        n_arr <- max(1, min(3, floor(gap / (0.20 * u_span))))
+        u_pts <- seq(corridors[m], corridors[m + 1], length.out = n_arr + 2)[2:(n_arr + 1)]
+        for (u_a in u_pts) {
+          f_here <- eval_ode(f_body, u_a, h_s)
+          if (is.finite(f_here) && abs(f_here) > 1e-12 * f_scale) {
+            dir_s <- ifelse(f_here > 0, 1, -1)
+            arrow_rows[[length(arrow_rows) + 1]] <- data.frame(
+              h = h_s, y0 = u_a - 0.45 * dir_s * arrow_len, y1 = u_a + 0.45 * dir_s * arrow_len
+            )
+          }
+        }
+      }
+    }
+  }
+  arrow_df <- bind_rows(arrow_rows)
+
+  # 9. Build layered ggplot2 bifurcation diagram
   if (is.null(title)) {
     title <- paste0("Bifurcation Diagram: du/dt = ", paste(trimws(deparse(f_body)), collapse = " "))
   }
   p_diagram <- ggplot() +
     geom_hline(yintercept = 0, color = "gray75", linetype = "dotted") +
     geom_vline(xintercept = 0, color = "gray75", linetype = "dotted")
+
+  if (nrow(arrow_df) > 0) {
+    p_diagram <- p_diagram +
+      geom_segment(data = arrow_df, aes(x = h, y = y0, xend = h, yend = y1),
+                   arrow = arrow(length = unit(0.11, "cm"), angle = 24),
+                   color = "gray68", linewidth = 0.45)
+  }
 
   if (nrow(equilibria_df) > 0) {
     branch_counts <- count(equilibria_df, branch_id, name = "n_pts")
@@ -322,6 +516,23 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
       p_diagram <- p_diagram +
         geom_point(data = point_df, aes(x = h, y = u_star, color = stability), size = 1.4)
     }
+  }
+
+  if (nrow(bif_points_df) > 0) {
+    # Round displayed coordinates only; keep underlying numerical results untouched
+    bif_plot_df <- bif_points_df %>%
+      mutate(
+        h_lbl = ifelse(abs(h_bif) < 5e-3, 0, h_bif),
+        u_lbl = ifelse(abs(u_bif) < 5e-3, 0, u_bif),
+        lbl = sprintf("(%0.2f, %0.2f)", h_lbl, u_lbl),
+        hjust = ifelse(abs(u_lbl) < 1e-3 | h_lbl < -1e-3, 1.12, -0.2),
+        vjust = ifelse(abs(u_lbl) < 1e-3, -0.8, 0.4)
+      )
+    p_diagram <- p_diagram +
+      geom_point(data = bif_plot_df, aes(x = h_bif, y = u_bif, fill = "Bifurcation Point"),
+                 shape = 21, color = "black", size = 3.2, stroke = 0.9) +
+      geom_text(data = bif_plot_df, aes(x = h_bif, y = u_bif, label = lbl,
+                                        hjust = hjust, vjust = vjust), size = 3.0, fontface = "bold")
   }
 
   stab_colors <- c("Stable" = "#1B4F72", "Unstable" = "#B03A2E", "Inconclusive" = "#7D6608")
@@ -341,6 +552,10 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
                          labels = stab_labels[present_stab]) +
       scale_linetype_manual(name = NULL, values = stab_lines, breaks = present_stab,
                             labels = stab_labels[present_stab])
+  }
+  if (nrow(bif_points_df) > 0) {
+    p_diagram <- p_diagram +
+      scale_fill_manual(name = NULL, values = c("Bifurcation Point" = "#F39C12"))
   }
 
   leg_coords <- if (legend_pos == "topright") c(0.98, 0.98) else c(0.02, 0.98)
@@ -365,24 +580,25 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
     )
 
   if (interactive()) print(p_diagram)
-  invisible(list(equilibria = equilibria_df, plot = p_diagram, deriv_text = deriv_text))
+  invisible(list(equilibria = equilibria_df, bif_points = bif_points_df,
+                 plot = p_diagram, deriv_text = deriv_text))
 }
 
-
-# === 4. CUBIC HYSTERESIS & STABILITY EXAMPLES (GGPLOT2) =======================
+# === 4. CUBIC HYSTERESIS BIFURCATION EXAMPLE ==================================
 
 res_cubic <- bifurcation_diagram(
   expression(u - u^3 + h), c(-0.80, 0.80), c(-1.45, 1.45),
-  title = "Stage 03b (ggplot2): Cubic Hysteresis (du/dt = u - u^3 + h)",
-  subtitle = "Outer branches stable (solid); middle branch unstable (dashed)"
+  title = "Stage 04: Cubic Hysteresis (du/dt = u - u^3 + h)",
+  subtitle = "Confirmed saddle-node folds and corridor phase-line flow arrows",
+  legend_pos = "topleft"
 )
-ggsave("fig_stage03_cubic_branches.png", res_cubic$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
+ggsave("fig_stage04_cubic_bifurcations.png", res_cubic$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
 
-cat("--- Stage 03b: dplyr + ggplot2 Branch Plotting ---\n")
-cat("Cubic df/du =", res_cubic$deriv_text, "\n")
-cat("Cubic equilibria rows:", nrow(res_cubic$equilibria),
-    "| Tracked branches:", length(unique(res_cubic$equilibria$branch_id)), "\n")
+cat("\n--- Stage 04: Cubic Hysteresis Bifurcations ---\n")
+cat("Derivative df/du =", res_cubic$deriv_text, "\n")
+print(round(res_cubic$bif_points, 5))
 
-f_pf <- expression(h * u - u^3)[[1]]
-df_pf <- D(f_pf, "u")
-cat("Pitchfork (0, 0) stability:", classify_stability(f_pf, df_pf, 0, 0, 2.3, deriv_tol = 1e-6)$stability, "\n")
+# Biological domain transcritical example: du/dt = h*u - u^2 on u >= 0
+res_bnd <- bifurcation_diagram(expression(h * u - u^2), c(-0.50, 0.50), c(-0.20, 0.80), domain_min = 0)
+cat("\nBiological domain transcritical h*u - u^2 (domain_min = 0):\n")
+print(round(res_bnd$bif_points, 5))
