@@ -1,3 +1,4 @@
+# ==============================================================================
 # Project:   Automated Bifurcation Diagrams for 1D Autonomous ODEs in R
 # Course:    MTH 314 - Applied Math and Modeling (Dr. D'Ovidio)
 # Authors:   Robert Thomas Kohn and Melina Sarion
@@ -12,6 +13,7 @@
 suppressPackageStartupMessages({
   library(dplyr)
   library(ggplot2)
+  library(patchwork)
 })
 
 # Default grid resolution and Brent root tolerance for uniroot()
@@ -584,21 +586,57 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
                  plot = p_diagram, deriv_text = deriv_text))
 }
 
-# === 4. CUBIC HYSTERESIS BIFURCATION EXAMPLE ==================================
 
-res_cubic <- bifurcation_diagram(
+# === 4. DEMONSTRATION MODELS (LOGAN SECTION 1.3.2 & EXTENSION) ================
+
+run_demo <- function(f_expr, h_range, u_range, title, subtitle,
+                     legend_pos = "topleft", n_h = default_n_h, n_u = default_n_u) {
+  res <- bifurcation_diagram(f_expr, h_range, u_range, n_h = n_h, n_u = n_u,
+                             title = title, subtitle = subtitle, legend_pos = legend_pos)
+  cat("\n---", title, "---\n")
+  cat("Derivative df/du =", res$deriv_text, "\n")
+  print(round(res$bif_points, 5))
+  res
+}
+
+# Model 1: Cubic Hysteresis (Logan Ex. 14 with r = 1, p. 93; Ex. 6 uses opposite cubic sign)
+# Two saddle-node folds at h = +/-2/(3*sqrt(3)) create a bistable S-shaped curve.
+res_cubic <- run_demo(
   expression(u - u^3 + h), c(-0.80, 0.80), c(-1.45, 1.45),
-  title = "Stage 04: Cubic Hysteresis (du/dt = u - u^3 + h)",
-  subtitle = "Confirmed saddle-node folds and corridor phase-line flow arrows",
-  legend_pos = "topleft"
+  "Model 1: Cubic Hysteresis (du/dt = u - u^3 + h)",
+  "Outer branches stable (solid); middle branch unstable (dashed)", "topleft"
 )
-ggsave("fig_stage04_cubic_bifurcations.png", res_cubic$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
 
-cat("\n--- Stage 04: Cubic Hysteresis Bifurcations ---\n")
-cat("Derivative df/du =", res_cubic$deriv_text, "\n")
-print(round(res_cubic$bif_points, 5))
+# Model 2: Supercritical Pitchfork (Logan Ex. 8b, p. 92)
+# At (0, 0), u* = 0 changes from stable to unstable and splits into u* = +/-sqrt(h).
+# At h = 0, df/du = 0, but nonlinear flow of -u^3 still pulls states to u* = 0.
+res_pitchfork <- run_demo(
+  expression(h * u - u^3), c(-0.60, 1.00), c(-1.15, 1.15),
+  "Model 2: Supercritical Pitchfork (du/dt = h*u - u^3)",
+  "Pitchfork bifurcation at (0, 0) into stable symmetric branches", "topleft"
+)
 
-# Biological domain transcritical example: du/dt = h*u - u^2 on u >= 0
-res_bnd <- bifurcation_diagram(expression(h * u - u^2), c(-0.50, 0.50), c(-0.20, 0.80), domain_min = 0)
-cat("\nBiological domain transcritical h*u - u^2 (domain_min = 0):\n")
-print(round(res_bnd$bif_points, 5))
+# Model 3: Plant-Herbivore Grazing (Logan Ex. 1.25, c = 3, pp. 83-85)
+# Transcritical exchange at (1, 0) and fold at (4/3, 1/3); u < 0 is mathematical extension.
+res_grazing <- run_demo(
+  expression(u * (1 - u) - (h * u) / (1 + 3 * u)), c(0.00, 1.65), c(-0.20, 1.10),
+  "Model 3: Plant-Herbivore Grazing (Logan Ex. 1.25, c = 3)",
+  "Transcritical at (1, 0) and fold at (4/3, 1/3); biological domain u >= 0", "topright"
+)
+
+# Model 4: Logistic Harvesting (Logan Ex. 1.24, pp. 81-83)
+# Equilibria u* = (1 +/- sqrt(1 - 4h))/2 coalesce at (0.25, 0.50); none exist for h > 0.25.
+res_harvest <- run_demo(
+  expression(u * (1 - u) - h), c(-0.10, 0.40), c(-0.25, 1.25),
+  "Model 4: Logistic Harvesting (Logan Ex. 1.24)",
+  "Upper branch stable, lower unstable, fold at (0.25, 0.50); none for h > 0.25", "topright"
+)
+
+
+# === 5. EXPORT 2x2 COMPARISON PANEL (LOGAN SECTION 1.3.2) =====================
+
+panel_plot <- (res_cubic$plot | res_pitchfork$plot) /
+              (res_grazing$plot | res_harvest$plot) +
+  plot_annotation(title = "MTH 314 Final Project: Automated Bifurcation Diagrams in R (Kohn & Sarion)")
+
+ggsave("bifurcation_diagrams_mth314_panel.png", panel_plot, width = 11, height = 8.2, dpi = 220, bg = "white")
