@@ -632,11 +632,26 @@ res_harvest <- run_demo(
   "Upper branch stable, lower unstable, fold at (0.25, 0.50); none for h > 0.25", "topright"
 )
 
+# Model 5: Nested Pitchfork (7th-Degree Tree)
+# Factored terms yield u = 0, u^2 = h at (0, 0), and (u^2 - h)^2 = h - 0.4 at (0.4, +/-sqrt(0.4)),
+# giving 1 -> 3 -> 7 equilibria (higher grid resolution resolves tight inner curves cleanly).
+res_tree <- run_demo(
+  expression(-u * (u^2 - h) * ((u^2 - h)^2 - (h - 0.4))), c(-0.20, 0.80), c(-1.40, 1.40),
+  "Model 5: Nested Pitchfork (7th-Degree Tree)",
+  "Secondary splits at (0.40, +/-0.63) produce 1 -> 3 -> 7 equilibria",
+  "topleft", n_h = 600, n_u = 1000
+)
 
-# === 5. EXPORT 2x2 COMPARISON PANEL (LOGAN SECTION 1.3.2) =====================
+
+# === 5. EXPORT 2x2 COMPARISON PANEL & STANDALONE FIGURES ======================
 
 panel_plot <- (res_cubic$plot | res_pitchfork$plot) /
               (res_grazing$plot | res_harvest$plot) +
   plot_annotation(title = "MTH 314 Final Project: Automated Bifurcation Diagrams in R (Kohn & Sarion)")
 
 ggsave("bifurcation_diagrams_mth314_panel.png", panel_plot, width = 11, height = 8.2, dpi = 220, bg = "white")
+ggsave("fig1_cubic_hysteresis.png", res_cubic$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
+ggsave("fig2_supercritical_pitchfork.png", res_pitchfork$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
+ggsave("fig3_plant_herbivore_grazing.png", res_grazing$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
+ggsave("fig4_logistic_harvesting.png", res_harvest$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
+ggsave("fig5_nested_pitchfork_tree.png", res_tree$plot, width = 7.5, height = 5.6, dpi = 220, bg = "white")
