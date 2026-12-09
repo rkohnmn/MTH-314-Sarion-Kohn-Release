@@ -8,7 +8,7 @@
 # Input:     R expression() using standardized names u (state) and h (parameter).
 # ==============================================================================
 
-# === 1. PACKAGES & DEFAULT SETTINGS ===========================================
+# Packages
 
 suppressPackageStartupMessages({
   library(dplyr)
@@ -22,7 +22,7 @@ default_n_u <- 600
 default_root_tol <- 1e-12
 
 
-# === 2. MATHEMATICAL HELPER FUNCTIONS =========================================
+# Math Helper Functions
 
 # --- 2.1 Symbolic Evaluation, Root Solving & Equation Scaling -----------------
 
