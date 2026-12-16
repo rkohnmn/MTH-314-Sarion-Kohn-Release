@@ -1,7 +1,7 @@
 # Automated Bifurcation Diagrams for 1D Autonomous ODEs in R
 
-**Authors:** Robert Thomas Kohn (`@rkohnmn`) and Melina Sarion  
-**Course:** MTH 314 — Applied Math and Modeling (Dr. D'Ovidio)  
+**Authors:** Robert T. Kohn (`@rkohnmn`) and Melina Sarion (`@atelina`) 
+**Course:** MTH 314 - Applied Math and Modeling (Dr. D'Ovidio)  
 **Textbook Reference:** J. David Logan (2013), *Applied Mathematics* (4th ed., Section 1.3.2, pp. 77–94)
 
 ---
