@@ -1,15 +1,15 @@
-# ==============================================================================
-# Project:   Automated Bifurcation Diagrams for 1D Autonomous ODEs in R
-# Course:    MTH 314 - Applied Math and Modeling (Dr. D'Ovidio)
-# Authors:   Robert Thomas Kohn and Melina Sarion
-# Goal:      Automate equilibrium solving, stability classification, branch
-#            tracking, bifurcation detection, and phase-line plotting for
-#            first-order autonomous ODEs du/dt = f(u, h) (Logan Sec. 1.3.2).
-# Input:     R expression() using standardized names u (state) and h (parameter).
-# ==============================================================================
+# Project: Automated Bifurcation Diagrams for 1D Autonomous ODEs in R
+# Course: MTH 314 - Applied Math and Modeling (Dr. D'Ovidio)
+# Authors: Robert T. Kohn and Melina Sarion
+# Goal: Automate equilibrium solving, stability classification, branch 
+#       tracking, bifurcation detection, and phase-line plotting for
+#       first-order autonomous ODEs du/dt = f(u, h) (Logan Sec. 1.3.2).
+# Input: R expression() using standardized names u (state) and h (parameter).
+# Directions and explanation are included in README.md and "Automated Bifurcation Diagrams for 1D Autonomous ODEs in R" guide
+
+#### SETUP ####
 
 # Packages
-
 suppressPackageStartupMessages({
   library(dplyr)
   library(ggplot2)
@@ -22,9 +22,9 @@ default_n_u <- 600
 default_root_tol <- 1e-12
 
 
-# Math Helper Functions
+#### MATH HELPER FUNCTIONS ####
 
-# --- 2.1 Symbolic Evaluation, Root Solving & Equation Scaling -----------------
+### Evaluate Symbols, Solve Roots, Scale Equations ###
 
 # Evaluate an expression body for f(u, h) or df/du over vector u at scalar h
 eval_ode <- function(expr_body, u, h) {
@@ -48,7 +48,7 @@ solve_bracket <- function(expr_body, a, b, h_val, f_a = NULL, f_b = NULL,
 }
 
 # Estimate typical magnitude of f or df/du via 75th percentile over coarse slices
-# so isolated vertical asymptotes do not distort stability or root tolerances.
+# so isolated vertical asymptotes do not distort stability or root tolerances
 estimate_scale <- function(expr_body, u_vals, h_vals) {
   sample_u <- seq(min(u_vals), max(u_vals), length.out = 60)
   sample_h <- seq(min(h_vals), max(h_vals), length.out = 25)
@@ -62,14 +62,13 @@ estimate_scale <- function(expr_body, u_vals, h_vals) {
   if (q75 > 0) q75 else 1
 }
 
-
-# --- 2.2 Derivative-Assisted Equilibrium Solver for f(u, h) = 0 ---------------
+### Derivative Equilibrium Solver for f(u, h) = 0 ###
 
 # Locate equilibria u* at fixed h using the Intermediate Value Theorem and uniroot():
-#   1. Locate stationary points (df/du = 0) to subdivide intervals near tangent or close roots.
-#   2. Partition f(u) into nonzero signs (-1, +1) vs roundoff-zero nodes (<= 1e-14 * f_scale)
-#      so sign-change brackets are preserved while flat zero crossings collapse cleanly and
-#      small nonzero minima (such as +1e-10) are never accepted as equilibria.
+# 1. Locate stationary points (df/du = 0) to subdivide intervals near tangent or close roots.
+# 2. Partition f(u) into nonzero signs (-1, +1) vs roundoff-zero nodes (<= 1e-14 * f_scale)
+#    so sign-change brackets are preserved while flat zero crossings collapse cleanly and
+#    small nonzero minima (such as +1e-10) are never accepted as equilibria.
 find_equilibria <- function(f_body, df_body, u_grid, h_val, f_scale, tol = default_root_tol) {
   df_vals <- eval_ode(df_body, u_grid, h_val)
   u_crits <- numeric(0)
@@ -79,25 +78,26 @@ find_equilibria <- function(f_body, df_body, u_grid, h_val, f_scale, tol = defau
       if (!is.null(u_c) && is.finite(eval_ode(f_body, u_c, h_val))) u_crits <- c(u_crits, u_c)
     }
   }
-
+  
   u_pts <- sort(unique(c(u_grid, u_crits)))
   f_pts <- eval_ode(f_body, u_pts, h_val)
   n_pts <- length(u_pts)
   finite_vals <- f_pts[is.finite(f_pts)]
   if (length(finite_vals) == 0) return(numeric(0))
-
+  
   # Reject identically zero functions (continuum rather than isolated equilibria per Logan Def. 1.19)
   zero_tol <- 1e-14 * f_scale
   if (length(finite_vals) == n_pts && all(abs(finite_vals) <= zero_tol)) return(numeric(0))
-
-  # Three-state sign vector (-1, 0, +1); 0 holds only within floating-point roundoff
+  
+  # Three-state sign vector (-1, 0, +1)
+  # 0 holds only within floating-point roundoff
   sgn <- rep(NA, n_pts)
   fin_idx <- is.finite(f_pts)
   sgn[fin_idx] <- ifelse(abs(f_pts[fin_idx]) <= zero_tol, 0,
                          ifelse(f_pts[fin_idx] > 0, 1, -1))
-
+  
   roots <- numeric(0)
-
+  
   # Strict sign-change brackets (-1 next to +1)
   for (k in seq_len(n_pts - 1)) {
     if (!is.na(sgn[k]) && !is.na(sgn[k + 1]) && sgn[k] * sgn[k + 1] == -1) {
@@ -106,17 +106,17 @@ find_equilibria <- function(f_body, df_body, u_grid, h_val, f_scale, tol = defau
       if (!is.null(r_k)) roots <- c(roots, r_k)
     }
   }
-
+  
   # Contiguous roundoff-zero runs: flat odd crossings, boundary roots, or tangent roots.
   # Note: an interior minimum with |f| <= zero_tol (chosen tolerance 1e-14 * f_scale)
-  # cannot be distinguished from a tangent root under the current solver settings.
+  #       cannot be distinguished from a tangent root under the current solver settings.
   j <- 1
   while (j <= n_pts) {
     if (!is.na(sgn[j]) && sgn[j] == 0) {
       j_start <- j
       while (j < n_pts && !is.na(sgn[j + 1]) && sgn[j + 1] == 0) j <- j + 1
       j_end <- j
-
+      
       has_l <- j_start > 1 && !is.na(sgn[j_start - 1])
       has_r <- j_end < n_pts && !is.na(sgn[j_end + 1])
       if (has_l && has_r && sgn[j_start - 1] * sgn[j_end + 1] == -1) {
@@ -132,7 +132,7 @@ find_equilibria <- function(f_body, df_body, u_grid, h_val, f_scale, tol = defau
     }
     j <- j + 1
   }
-
+  
   if (length(roots) == 0) return(numeric(0))
   roots <- sort(roots)
   dedup_tol <- 1e-10 * max(1, diff(range(u_grid)))
@@ -140,14 +140,13 @@ find_equilibria <- function(f_body, df_body, u_grid, h_val, f_scale, tol = defau
   roots
 }
 
-
-# --- 2.3 Linearized & Phase-Line Stability Classification ---------------------
+### Classify Stability ###
 
 # Classify stability per Logan Sec. 1.3.2 (Def. 1.19):
-#   - df/du < 0 -> locally asymptotically stable ("Stable")
-#   - df/du > 0 -> unstable ("Unstable")
-#   - |df/du| <= deriv_tol -> test f immediately below/above u* inside adjacent
-#     equilibria and physical domain limits (domain_min, domain_max).
+# - df/du < 0 -> locally asymptotically stable ("Stable")
+# - df/du > 0 -> unstable ("Unstable")
+# - |df/du| <= deriv_tol -> test f immediately below/above u* inside adjacent
+#                           equilibria and physical domain limits (domain_min, domain_max).
 # Search/plot bounds u_range never trigger one-sided stability unless physical bounds are given.
 classify_stability <- function(f_body, df_body, u_roots, h_val, u_span,
                                domain_min = -Inf, domain_max = Inf, deriv_tol) {
@@ -155,7 +154,7 @@ classify_stability <- function(f_body, df_body, u_roots, h_val, u_span,
   df_vals <- eval_ode(df_body, u_roots, h_val)
   stab <- character(n_eq)
   step_floor <- 1e-12 * max(1, u_span)
-
+  
   for (i in seq_len(n_eq)) {
     if (!is.finite(df_vals[i])) {
       stab[i] <- "Inconclusive"
@@ -168,12 +167,12 @@ classify_stability <- function(f_body, df_body, u_roots, h_val, u_span,
       right_wall <- if (i == n_eq) domain_max else u_roots[i + 1]
       eps_l <- min(0.25 * (u_roots[i] - left_wall), 1e-4 * u_span)
       eps_r <- min(0.25 * (right_wall - u_roots[i]), 1e-4 * u_span)
-
+      
       has_l <- eps_l > step_floor
       has_r <- eps_r > step_floor
       f_l <- if (has_l) eval_ode(f_body, u_roots[i] - eps_l, h_val) else NA
       f_r <- if (has_r) eval_ode(f_body, u_roots[i] + eps_r, h_val) else NA
-
+      
       if (has_l && has_r && is.finite(f_l) && is.finite(f_r)) {
         if (f_l > 0 && f_r < 0) {
           stab[i] <- "Stable"
@@ -206,8 +205,7 @@ classify_stability <- function(f_body, df_body, u_roots, h_val, u_span,
   list(df_du = df_vals, stability = stab)
 }
 
-
-# --- 2.4 Closest-Pair Branch Tracking Across Consecutive h Steps --------------
+### Equilibrium Branch Tracking ###
 
 # Connect equilibria into continuous branches by closest-pair greedy matching
 # strictly across adjacent h steps (gap == 1) and identical stability state.
@@ -217,7 +215,7 @@ track_branches <- function(eq_df, max_u_jump) {
   next_id <- 1
   prev_idx <- integer(0)
   prev_step <- NA
-
+  
   for (step_val in unique(eq_df$h_step)) {
     curr_idx <- which(eq_df$h_step == step_val)
     if (length(prev_idx) > 0 && (step_val - prev_step) == 1) {
@@ -252,8 +250,7 @@ track_branches <- function(eq_df, max_u_jump) {
   eq_df
 }
 
-
-# --- 2.5 Locate & Confirm Bifurcation Points (f = 0 and df/du = 0) ------------
+### Locate Bifurcation Points (f = 0 and df/du = 0) ###
 
 # Minimize dimensionless G(u, h) = (f / f_scale)^2 + (df / df_scale)^2 with Nelder-Mead
 # from count-jump steps, branch extrema of |df/du|, and branch df/du sign changes.
@@ -264,11 +261,11 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
                                 domain_min = -Inf, domain_max = Inf) {
   empty_df <- data.frame(h_bif = numeric(0), u_bif = numeric(0),
                          f_val = numeric(0), df_val = numeric(0))
-
+  
   counts <- as.numeric(table(factor(eq_df$h_step, levels = seq_len(max(eq_df$h_step)))))
   jumps <- which(abs(diff(counts)) > 0)
   seed_idx <- which(eq_df$h_step %in% unique(c(jumps, jumps + 1)))
-
+  
   for (b_id in unique(eq_df$branch_id)) {
     b_rows <- which(eq_df$branch_id == b_id)
     b_rows <- b_rows[order(eq_df$h_step[b_rows])]
@@ -281,17 +278,17 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
   }
   seed_idx <- unique(seed_idx)
   if (length(seed_idx) == 0) return(empty_df)
-
+  
   obj_fn <- function(p) {
     f_v <- eval_ode(f_body, p[1], p[2]) / f_scale
     df_v <- eval_ode(df_body, p[1], p[2]) / df_scale
     if (!is.finite(f_v) || !is.finite(df_v)) return(1e30)
     f_v^2 + df_v^2
   }
-
+  
   h_span <- diff(h_range)
   search_u_span <- diff(search_bounds)
-
+  
   # Only rescue a candidate slightly outside a finite physical wall (domain_min / domain_max)
   # if {f = 0, df/du = 0} actually holds directly on that physical wall.
   snap_physical_wall <- function(u_wall, u_hit, h_hit, opt_val) {
@@ -309,9 +306,9 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
       NULL
     }
   }
-
+  
   best_hits <- list()
-
+  
   for (idx in seed_idx) {
     opt <- tryCatch(
       optim(c(eq_df$u_star[idx], eq_df$h[idx]), obj_fn, method = "Nelder-Mead",
@@ -319,19 +316,19 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
       error = function(e) NULL
     )
     if (is.null(opt)) next
-
+    
     u_hit <- opt$par[1]
     h_hit <- opt$par[2]
     f_hit <- eval_ode(f_body, u_hit, h_hit)
     df_hit <- eval_ode(df_body, u_hit, h_hit)
-
+    
     in_h <- h_hit >= h_range[1] - 1e-4 * h_span && h_hit <= h_range[2] + 1e-4 * h_span
     valid_res <- is.finite(f_hit) && is.finite(df_hit) &&
-                 abs(f_hit) <= 1e-5 * f_scale && abs(df_hit) <= 1e-5 * df_scale
+      abs(f_hit) <= 1e-5 * f_scale && abs(df_hit) <= 1e-5 * df_scale
     if (!in_h || !valid_res) next
-
+    
     cand <- list(h_bif = h_hit, u_bif = u_hit, f_val = f_hit, df_val = df_hit, obj = opt$value)
-
+    
     if (is.finite(domain_min) && u_hit < domain_min) {
       cand <- snap_physical_wall(domain_min, u_hit, h_hit, opt$value)
     } else if (u_hit < search_bounds[1] - 1e-4 * search_u_span) {
@@ -345,11 +342,11 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
       }
     }
     if (is.null(cand)) next
-
+    
     matched <- 0
     for (b in seq_along(best_hits)) {
       d <- sqrt(((cand$h_bif - best_hits[[b]]$h_bif) / h_span)^2 +
-                ((cand$u_bif - best_hits[[b]]$u_bif) / search_u_span)^2)
+                  ((cand$u_bif - best_hits[[b]]$u_bif) / search_u_span)^2)
       if (d < 0.002) {
         matched <- b
         break
@@ -362,7 +359,7 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
     }
   }
   if (length(best_hits) == 0) return(empty_df)
-
+  
   probe_window <- function(u_win, h_probe) {
     r <- find_equilibria(f_body, df_body, u_win, h_probe, f_scale)
     s <- if (length(r) > 0) {
@@ -372,23 +369,23 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
     }
     list(r = r, s = s)
   }
-
+  
   # Confirm local change without stepping across any neighboring candidate
   all_h <- unlist(lapply(best_hits, function(x) x$h_bif))
   du_chk <- 0.06 * search_u_span
   confirmed <- list()
-
+  
   for (b in seq_along(best_hits)) {
     pt <- best_hits[[b]]
     other_dh <- abs(all_h[-b] - pt$h_bif)
     distinct_dh <- other_dh[other_dh > 1e-5 * h_span]
     dh_chk <- if (length(distinct_dh) > 0) min(0.0025 * h_span, 0.4 * min(distinct_dh)) else 0.0025 * h_span
-
+    
     u_win <- seq(max(search_bounds[1], pt$u_bif - du_chk),
                  min(search_bounds[2], pt$u_bif + du_chk), length.out = 120)
     left <- probe_window(u_win, pt$h_bif - dh_chk)
     right <- probe_window(u_win, pt$h_bif + dh_chk)
-
+    
     changed <- length(left$r) != length(right$r) || !identical(left$s, right$s)
     swapped <- length(left$r) > 0 && length(right$r) > 0 &&
       left$s[which.min(abs(left$r - pt$u_bif))] != right$s[which.min(abs(right$r - pt$u_bif))]
@@ -398,7 +395,7 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
       )
     }
   }
-
+  
   if (length(confirmed) == 0) return(empty_df)
   bif_df <- bind_rows(confirmed)
   bif_df <- bif_df[order(bif_df$h_bif, bif_df$u_bif), ]
@@ -407,7 +404,7 @@ locate_bifurcations <- function(eq_df, f_body, df_body, h_range, search_bounds,
 }
 
 
-# === 3. MAIN SOLVER & BIFURCATION DIAGRAM FUNCTION ============================
+#### MAIN SOLVER WITH BIFURCATION DIAGRAM FUNCTION ####
 
 bifurcation_diagram <- function(f_expr, h_range, u_range,
                                 n_h = default_n_h, n_u = default_n_u,
@@ -415,24 +412,24 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
                                 title = NULL, subtitle = NULL,
                                 legend_pos = "topleft") {
   if (!is.expression(f_expr)) stop("f_expr must be an R expression() written in u and h.")
-
-  # 1-2. ODE expression and symbolic derivative df/du
+  
+  # ODE expression and symbolic derivative df/du
   f_body <- f_expr[[1]]
   df_body <- D(f_body, "u")
   deriv_text <- paste(trimws(deparse(df_body)), collapse = " ")
-
-  # 3. Parameter grid, restricted search grid, and equation scales
+  
+  # Parameter grid, restricted search grid, and equation scales
   search_bounds <- c(max(u_range[1], domain_min), min(u_range[2], domain_max))
   if (search_bounds[1] >= search_bounds[2]) stop("Restricted state search range is empty.")
-
+  
   h_grid <- seq(h_range[1], h_range[2], length.out = n_h)
   u_grid <- seq(search_bounds[1], search_bounds[2], length.out = n_u)
   u_span <- diff(u_range)
   f_scale <- estimate_scale(f_body, u_grid, h_grid)
   df_scale <- estimate_scale(df_body, u_grid, h_grid)
   deriv_tol <- 1e-6 * df_scale
-
-  # 4-5. Solve equilibria and classify stability across h_grid
+  
+  # Solve equilibria and classify stability across h_grid
   row_list <- vector("list", n_h)
   for (k in seq_along(h_grid)) {
     roots <- find_equilibria(f_body, df_body, u_grid, h_grid[k], f_scale)
@@ -446,8 +443,8 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
     }
   }
   equilibria_df <- bind_rows(row_list)
-
-  # 6-7. Track continuous branches and locate confirmed bifurcation points
+  
+  # Track continuous branches and locate confirmed bifurcation points
   bif_points_df <- data.frame(h_bif = numeric(0), u_bif = numeric(0),
                               f_val = numeric(0), df_val = numeric(0))
   if (nrow(equilibria_df) > 0) {
@@ -462,8 +459,8 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
   } else {
     warning("No equilibria f(u*, h) = 0 were found in the specified domain.")
   }
-
-  # 8. Place vertical phase-line flow arrows inside open intervals between equilibria
+  
+  # Place vertical phase-line flow arrows inside open intervals between equilibria
   h_slices <- seq(h_range[1] + 0.08 * diff(h_range),
                   h_range[2] - 0.08 * diff(h_range), length.out = 7)
   arrow_len <- 0.045 * u_span
@@ -488,22 +485,22 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
     }
   }
   arrow_df <- bind_rows(arrow_rows)
-
-  # 9. Build layered ggplot2 bifurcation diagram
+  
+  # Build layered ggplot2 bifurcation diagram
   if (is.null(title)) {
     title <- paste0("Bifurcation Diagram: du/dt = ", paste(trimws(deparse(f_body)), collapse = " "))
   }
   p_diagram <- ggplot() +
     geom_hline(yintercept = 0, color = "gray75", linetype = "dotted") +
     geom_vline(xintercept = 0, color = "gray75", linetype = "dotted")
-
+  
   if (nrow(arrow_df) > 0) {
     p_diagram <- p_diagram +
       geom_segment(data = arrow_df, aes(x = h, y = y0, xend = h, yend = y1),
                    arrow = arrow(length = unit(0.11, "cm"), angle = 24),
                    color = "gray68", linewidth = 0.45)
   }
-
+  
   if (nrow(equilibria_df) > 0) {
     branch_counts <- count(equilibria_df, branch_id, name = "n_pts")
     plot_df <- left_join(equilibria_df, branch_counts, by = "branch_id")
@@ -519,7 +516,7 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
         geom_point(data = point_df, aes(x = h, y = u_star, color = stability), size = 1.4)
     }
   }
-
+  
   if (nrow(bif_points_df) > 0) {
     # Round displayed coordinates only; keep underlying numerical results untouched
     bif_plot_df <- bif_points_df %>%
@@ -536,7 +533,7 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
       geom_text(data = bif_plot_df, aes(x = h_bif, y = u_bif, label = lbl,
                                         hjust = hjust, vjust = vjust), size = 3.0, fontface = "bold")
   }
-
+  
   stab_colors <- c("Stable" = "#1B4F72", "Unstable" = "#B03A2E", "Inconclusive" = "#7D6608")
   stab_lines <- c("Stable" = "solid", "Unstable" = "dashed", "Inconclusive" = "dotted")
   stab_labels <- c("Stable" = "Stable (solid)",
@@ -547,7 +544,7 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
   } else {
     character(0)
   }
-
+  
   if (length(present_stab) > 0) {
     p_diagram <- p_diagram +
       scale_color_manual(name = NULL, values = stab_colors, breaks = present_stab,
@@ -559,10 +556,10 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
     p_diagram <- p_diagram +
       scale_fill_manual(name = NULL, values = c("Bifurcation Point" = "#F39C12"))
   }
-
+  
   leg_coords <- if (legend_pos == "topright") c(0.98, 0.98) else c(0.02, 0.98)
   leg_just <- if (legend_pos == "topright") c(1, 1) else c(0, 1)
-
+  
   p_diagram <- p_diagram +
     coord_cartesian(xlim = h_range, ylim = u_range) +
     labs(title = title, subtitle = subtitle, x = "Parameter (h)", y = "Equilibrium State (u*)") +
@@ -580,14 +577,14 @@ bifurcation_diagram <- function(f_expr, h_range, u_range,
       legend.position.inside = leg_coords,
       legend.justification = leg_just
     )
-
+  
   if (interactive()) print(p_diagram)
   invisible(list(equilibria = equilibria_df, bif_points = bif_points_df,
                  plot = p_diagram, deriv_text = deriv_text))
 }
 
 
-# === 4. DEMONSTRATION MODELS (LOGAN SECTION 1.3.2 & EXTENSION) ================
+#### DEMO MODELS ####
 
 run_demo <- function(f_expr, h_range, u_range, title, subtitle,
                      legend_pos = "topleft", n_h = default_n_h, n_u = default_n_u) {
@@ -643,10 +640,10 @@ res_tree <- run_demo(
 )
 
 
-# === 5. EXPORT 2x2 COMPARISON PANEL & STANDALONE FIGURES ======================
+#### EXPORT FIGURES ####
 
 panel_plot <- (res_cubic$plot | res_pitchfork$plot) /
-              (res_grazing$plot | res_harvest$plot) +
+  (res_grazing$plot | res_harvest$plot) +
   plot_annotation(title = "MTH 314 Final Project: Automated Bifurcation Diagrams in R (Kohn & Sarion)")
 
 ggsave("bifurcation_diagrams_mth314_panel.png", panel_plot, width = 11, height = 8.2, dpi = 220, bg = "white")
